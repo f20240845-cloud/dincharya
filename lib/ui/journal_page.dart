@@ -3,92 +3,39 @@ import 'package:share_plus/share_plus.dart';
 
 import '../journal_rules.dart';
 import '../models.dart';
-import '../speech.dart';
 import '../store.dart';
+import '../voice.dart';
 import 'common.dart';
+import 'log_view.dart';
+import 'reflect_view.dart';
 
-/// Daily journal. Speak or type freely; the text is sorted into coloured sections.
+/// Journal: the daily list (times, sadhana, DSA), the five-line reflection, and free notes.
 class JournalPage extends StatefulWidget {
   const JournalPage({super.key});
 
   @override
-  State<JournalPage> createState() => _JournalPageState();
+  State<JournalPage> createState() => JournalPageState();
 }
 
-class _JournalPageState extends State<JournalPage> {
-  DateTime day = dateOnly(DateTime.now());
-  final TextEditingController ctl = TextEditingController();
-  final Dictation dict = Dictation();
-  String prefix = '';
-  JSection? target; // null = sort automatically
-
-  @override
-  void initState() {
-    super.initState();
-    dict.addListener(_onDict);
-  }
+class JournalPageState extends State<JournalPage> with SingleTickerProviderStateMixin {
+  DateTime day = dateOnly(clockNow());
+  late final TabController tabs = TabController(length: 3, vsync: this);
 
   @override
   void dispose() {
-    dict.removeListener(_onDict);
-    dict.dispose();
-    ctl.dispose();
+    tabs.dispose();
     super.dispose();
   }
 
-  void _onDict() {
-    if (!mounted) return;
-    final heard = dict.text;
-    if (heard.isNotEmpty) {
-      final joined = prefix.isEmpty ? heard : '$prefix. $heard';
-      if (ctl.text != joined) {
-        ctl.value = TextEditingValue(
-          text: joined,
-          selection: TextSelection.collapsed(offset: joined.length),
-        );
-      }
-    }
-    setState(() {});
-  }
-
-  Future<void> _toggleMic() async {
-    if (dict.active) {
-      await dict.stop();
-    } else {
-      prefix = ctl.text.trim();
-      FocusScope.of(context).unfocus();
-      await dict.start(app.settings.speechLocale);
-    }
-  }
-
-  Future<void> _send() async {
-    if (dict.active) await dict.stop();
-    final text = ctl.text.trim();
-    if (text.isEmpty) return;
-    List<JournalBlock> blocks;
-    if (target == null) {
-      blocks = sortJournal(text, vocab: app.vocab);
-    } else {
-      blocks = [
-        JournalBlock(id: newId(), section: target!, text: text, star: target == JSection.mistakes)
-      ];
-    }
-    app.addJournalBlocks(dkey(day), blocks);
-    ctl.clear();
-    prefix = '';
-  }
-
-  void _share() {
-    final blocks = app.journalOn(dkey(day));
-    if (blocks.isEmpty) {
-      toast(context, 'Nothing written for this day yet');
-      return;
-    }
-    SharePlus.instance.share(ShareParams(text: journalAsText(day, blocks)));
-  }
+  void showTab(int i) => tabs.animateTo(i);
 
   void _history() {
-    final keys = app.journal.keys.toList()..sort((a, b) => b.compareTo(a));
+    final keys = {
+      ...app.journal.keys,
+      ...app.reflections.keys,
+      ...app.logs.keys,
+    }.toList()
+      ..sort((a, b) => b.compareTo(a));
     showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
@@ -106,9 +53,9 @@ class _JournalPageState extends State<JournalPage> {
           children: [
             for (final k in keys)
               ListTile(
-                title: Text(fmtDate(parseKey(k)) + ' ${parseKey(k).year}'),
+                title: Text('${fmtDate(parseKey(k))} ${parseKey(k).year}'),
                 subtitle: Text(
-                  app.journalOn(k).map((b) => b.text).join(' '),
+                  _preview(k),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: p.muted),
@@ -124,8 +71,142 @@ class _JournalPageState extends State<JournalPage> {
     );
   }
 
+  String _preview(String k) {
+    final r = app.reflections[k];
+    if (r != null && r.trigger.isNotEmpty) return 'Pattern: ${r.trigger}';
+    final notes = app.journalOn(k).map((b) => b.text).join(' ');
+    if (notes.isNotEmpty) return notes;
+    final n = app.logs[k]?.length ?? 0;
+    return '$n daily-list entr${n == 1 ? 'y' : 'ies'}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Pal.of(context);
+    final now = clockNow();
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 16,
+        title: InkWell(
+          onTap: () async {
+            final d = await pickDate(context, day);
+            if (d != null) setState(() => day = dateOnly(d));
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Journal'),
+              Text('${relDate(day, now)} · ${day.day} ${monLong[day.month - 1]}',
+                  style: TextStyle(color: p.muted, fontSize: 12.5, fontWeight: FontWeight.w400)),
+            ],
+          ),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Previous day',
+            icon: const Icon(Icons.chevron_left),
+            onPressed: () => setState(() => day = addDays(day, -1)),
+          ),
+          IconButton(
+            tooltip: 'Next day',
+            icon: const Icon(Icons.chevron_right),
+            onPressed: () => setState(() => day = addDays(day, 1)),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            onSelected: (v) {
+              if (v == 'review') {
+                Navigator.push(context, MaterialPageRoute<void>(builder: (_) => ReviewPage(anyDay: day)));
+              } else if (v == 'history') {
+                _history();
+              } else if (v == 'shareDay') {
+                SharePlus.instance.share(ShareParams(text: dayAsText(day)));
+              } else if (v == 'shareWeek') {
+                SharePlus.instance.share(ShareParams(text: weekPrompt(weekStart(day))));
+              } else if (v == 'today') {
+                setState(() => day = dateOnly(clockNow()));
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'today', child: Text('Go to today')),
+              PopupMenuItem(value: 'review', child: Text('Weekly review')),
+              PopupMenuItem(value: 'shareWeek', child: Text('Ask ChatGPT / Claude about this week')),
+              PopupMenuItem(value: 'shareDay', child: Text('Share this day')),
+              PopupMenuItem(value: 'history', child: Text('All entries')),
+            ],
+          ),
+        ],
+        bottom: TabBar(
+          controller: tabs,
+          tabs: const [
+            Tab(text: 'Daily list'),
+            Tab(text: 'Reflect'),
+            Tab(text: 'Notes'),
+          ],
+        ),
+      ),
+      body: TabBarView(
+        controller: tabs,
+        children: [
+          LogView(key: ValueKey('log-${dkey(day)}'), day: day),
+          ReflectView(key: ValueKey('ref-${dkey(day)}'), day: day),
+          NotesView(key: ValueKey('notes-${dkey(day)}'), day: day),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------- free notes, sorted into sections ----------------
+
+class NotesView extends StatefulWidget {
+  final DateTime day;
+  const NotesView({super.key, required this.day});
+
+  @override
+  State<NotesView> createState() => _NotesViewState();
+}
+
+class _NotesViewState extends State<NotesView> {
+  final TextEditingController ctl = TextEditingController();
+  final FocusNode focus = FocusNode();
+  JSection? target; // null = sort automatically
+  bool listening = false;
+
+  @override
+  void dispose() {
+    ctl.dispose();
+    focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _mic() async {
+    if (Voice.keyboardMode) {
+      focus.requestFocus();
+      toast(context, 'Tap the mic on your keyboard and speak');
+      return;
+    }
+    setState(() => listening = true);
+    final t = await listenOnce(context, prompt: 'Tell me about your day');
+    if (!mounted) return;
+    setState(() => listening = false);
+    if (t == null) return;
+    final cur = ctl.text.trim();
+    ctl.text = cur.isEmpty ? t : '$cur. $t';
+  }
+
+  void _send() {
+    final text = ctl.text.trim();
+    if (text.isEmpty) return;
+    final blocks = target == null
+        ? sortJournal(text, vocab: app.vocab)
+        : [JournalBlock(id: newId(), section: target!, text: text, star: target == JSection.mistakes)];
+    app.addJournalBlocks(dkey(widget.day), blocks);
+    ctl.clear();
+  }
+
   void _blockMenu(JournalBlock b) {
-    final key = dkey(day);
+    final key = dkey(widget.day);
     showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
@@ -212,67 +293,33 @@ class _JournalPageState extends State<JournalPage> {
     return ListenableBuilder(
       listenable: app,
       builder: (context, _) {
-        final now = DateTime.now();
-        final blocks = app.journalOn(dkey(day));
-        return Scaffold(
-          appBar: AppBar(
-            titleSpacing: 16,
-            title: InkWell(
-              onTap: () async {
-                final d = await pickDate(context, day);
-                if (d != null) setState(() => day = dateOnly(d));
-              },
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Journal'),
-                  Text('${relDate(day, now)} · ${day.day} ${monLong[day.month - 1]}',
-                      style: TextStyle(color: p.muted, fontSize: 12.5, fontWeight: FontWeight.w400)),
-                ],
-              ),
-            ),
-            actions: [
-              IconButton(
-                tooltip: 'Previous day',
-                icon: const Icon(Icons.chevron_left),
-                onPressed: () => setState(() => day = addDays(day, -1)),
-              ),
-              IconButton(
-                tooltip: 'Next day',
-                icon: const Icon(Icons.chevron_right),
-                onPressed: () => setState(() => day = addDays(day, 1)),
-              ),
-              IconButton(tooltip: 'All entries', icon: const Icon(Icons.history), onPressed: _history),
-              IconButton(tooltip: 'Share', icon: const Icon(Icons.share_outlined), onPressed: _share),
-            ],
-          ),
-          body: Column(
-            children: [
-              Expanded(
-                child: blocks.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(32),
-                          child: Text(
-                              'Tell me about your day: what happened, who you talked to, what you '
-                              'learned, what went wrong and what you will do better.\n\n'
-                              'I will sort it into sections and highlight what to keep in mind.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: p.muted, fontSize: 14.5, height: 1.45)),
-                        ),
-                      )
-                    : ListView(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                        children: [
-                          for (final s in JSection.values)
-                            if (blocks.any((b) => b.section == s))
-                              _section(context, s, blocks.where((b) => b.section == s).toList()),
-                        ],
+        final blocks = app.journalOn(dkey(widget.day));
+        return Column(
+          children: [
+            Expanded(
+              child: blocks.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Text(
+                            'Talk freely about your day: what happened, who you met, what you learned, '
+                            'what went wrong and what you will do better.\n\n'
+                            'It is sorted into sections, and anything to keep in mind is highlighted.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: p.muted, fontSize: 14.5, height: 1.45)),
                       ),
-              ),
-              _composer(context),
-            ],
-          ),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                      children: [
+                        for (final s in JSection.values)
+                          if (blocks.any((b) => b.section == s))
+                            _section(context, s, blocks.where((b) => b.section == s).toList()),
+                      ],
+                    ),
+            ),
+            _composer(context),
+          ],
         );
       },
     );
@@ -290,8 +337,7 @@ class _JournalPageState extends State<JournalPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${s.emoji}  ${s.label}',
-                style: TextStyle(color: s.color, fontSize: 13.5, fontWeight: FontWeight.w700)),
+            Text('${s.emoji}  ${s.label}', style: TextStyle(color: s.color, fontSize: 13.5, fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
             for (final b in items)
               InkWell(
@@ -353,15 +399,9 @@ class _JournalPageState extends State<JournalPage> {
                     color: target?.color ?? p.accent, icon: Icons.arrow_drop_down),
               ),
               const Spacer(),
-              if (dict.active)
-                const Text('Listening…', style: TextStyle(color: kMissed, fontSize: 12.5)),
+              if (listening) const Text('Listening…', style: TextStyle(color: kMissed, fontSize: 12.5)),
             ],
           ),
-          if (dict.error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(dict.error!, style: const TextStyle(color: kMissed, fontSize: 12)),
-            ),
           const SizedBox(height: 6),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -369,6 +409,7 @@ class _JournalPageState extends State<JournalPage> {
               Expanded(
                 child: TextField(
                   controller: ctl,
+                  focusNode: focus,
                   minLines: 1,
                   maxLines: 6,
                   textCapitalization: TextCapitalization.sentences,
@@ -377,10 +418,10 @@ class _JournalPageState extends State<JournalPage> {
               ),
               const SizedBox(width: 4),
               IconButton.filled(
-                tooltip: dict.active ? 'Stop' : 'Speak',
-                style: IconButton.styleFrom(backgroundColor: dict.active ? kMissed : p.accent),
-                icon: Icon(dict.active ? Icons.stop : Icons.mic, color: const Color(0xFF0F1115)),
-                onPressed: _toggleMic,
+                tooltip: 'Speak',
+                style: IconButton.styleFrom(backgroundColor: listening ? kMissed : p.accent),
+                icon: Icon(Voice.keyboardMode ? Icons.keyboard_voice : Icons.mic, color: const Color(0xFF0F1115)),
+                onPressed: _mic,
               ),
               IconButton(
                 tooltip: 'Add to journal',

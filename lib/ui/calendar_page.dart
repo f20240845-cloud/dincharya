@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../store.dart';
 import 'common.dart';
-import 'more_page.dart' show TimetablePage;
+import 'more_page.dart' show TimetablePage, RoutinePage;
 import 'task_sheets.dart';
 
 enum CalView { day, three, week, month }
@@ -34,7 +34,7 @@ class CalendarPageState extends State<CalendarPage> {
   @override
   void initState() {
     super.initState();
-    _rebase(dateOnly(DateTime.now()));
+    _rebase(dateOnly(clockNow()));
     _tick = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -106,15 +106,24 @@ class CalendarPageState extends State<CalendarPage> {
         ),
         actions: [
           IconButton(
+            tooltip: app.settings.showRoutine ? 'Hide routine' : 'Show routine',
+            icon: Icon(app.settings.showRoutine ? Icons.layers : Icons.layers_clear),
+            onPressed: () {
+              app.settings.showRoutine = !app.settings.showRoutine;
+              app.touch();
+              setState(() {});
+            },
+          ),
+          IconButton(
             tooltip: 'Today',
             icon: const Icon(Icons.today),
-            onPressed: () => _go(view, DateTime.now()),
+            onPressed: () => _go(view, clockNow()),
           ),
           PopupMenuButton<CalView>(
             tooltip: 'View',
             icon: const Icon(Icons.view_week_outlined),
             initialValue: view,
-            onSelected: (v) => _go(v, view == CalView.month ? DateTime.now() : focus),
+            onSelected: (v) => _go(v, view == CalView.month ? clockNow() : focus),
             itemBuilder: (_) => const [
               PopupMenuItem(value: CalView.day, child: Text('Day')),
               PopupMenuItem(value: CalView.three, child: Text('3 days')),
@@ -126,7 +135,7 @@ class CalendarPageState extends State<CalendarPage> {
             tooltip: 'New task',
             icon: const Icon(Icons.add),
             onPressed: () => showTaskEditor(context,
-                date: view == CalView.day ? focus : DateTime.now()),
+                date: view == CalView.day ? focus : clockNow()),
           ),
         ],
       ),
@@ -240,7 +249,7 @@ class _GridPageState extends State<_GridPage> {
   @override
   Widget build(BuildContext context) {
     final p = Pal.of(context);
-    final now = DateTime.now();
+    final now = clockNow();
     final days = [for (var i = 0; i < widget.days; i++) addDays(widget.start, i)];
     final compact = widget.days > 3;
     final untimed = {
@@ -395,7 +404,7 @@ class _DayColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Pal.of(context);
-    final now = DateTime.now();
+    final now = clockNow();
     final items = <_Item>[
       for (final s in app.classesOn(day)) _Item(s.startMin, s.endMin, slot: s),
       for (final t in app.tasksOn(dkey(day)))
@@ -404,6 +413,7 @@ class _DayColumn extends StatelessWidget {
               task: t),
     ];
     _layout(items);
+    final routine = app.settings.showRoutine ? app.routineOn(day) : const <RoutineBlock>[];
 
     return LayoutBuilder(
       builder: (context, box) {
@@ -413,12 +423,29 @@ class _DayColumn extends StatelessWidget {
             Positioned.fill(
               child: CustomPaint(painter: _GridPainter(p.line, hourH)),
             ),
+            for (final b in routine)
+              Positioned(
+                top: b.startMin / 60 * hourH,
+                left: 0,
+                width: w,
+                height: ((b.endMin - b.startMin) / 60 * hourH).clamp(2.0, 24 * hourH).toDouble(),
+                child: _RoutineBand(block: b, compact: compact),
+              ),
             Positioned.fill(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTapUp: (d) {
                   final m = ((d.localPosition.dy / hourH * 60) ~/ 30) * 30;
                   showTaskEditor(context, date: day, startMin: m.clamp(0, 23 * 60 + 30).toInt());
+                },
+                onLongPressStart: (d) {
+                  final m = (d.localPosition.dy / hourH * 60).round();
+                  for (final b in routine) {
+                    if (b.startMin <= m && m < b.endMin) {
+                      _showRoutineSheet(context, b, day);
+                      return;
+                    }
+                  }
                 },
               ),
             ),
@@ -444,6 +471,93 @@ class _DayColumn extends StatelessWidget {
       },
     );
   }
+}
+
+class _RoutineBand extends StatelessWidget {
+  final RoutineBlock block;
+  final bool compact;
+  const _RoutineBand({required this.block, required this.compact});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Pal.of(context);
+    final b = block;
+    final tall = (b.endMin - b.startMin) >= 25;
+    final sleep = b.kind == RKind.sleep;
+    return IgnorePointer(
+      child: Container(
+        decoration: BoxDecoration(
+          color: b.kind.color.withValues(alpha: sleep ? 0.10 : 0.16),
+          border: sleep ? null : Border(left: BorderSide(color: b.kind.color.withValues(alpha: 0.8), width: 2)),
+        ),
+        padding: const EdgeInsets.only(left: 4, top: 1, right: 2),
+        alignment: Alignment.topLeft,
+        child: (!compact && tall && !sleep)
+            ? Text(b.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10.5, color: p.muted, fontWeight: FontWeight.w500))
+            : null,
+      ),
+    );
+  }
+}
+
+void _showRoutineSheet(BuildContext context, RoutineBlock b, DateTime day) {
+  showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    builder: (ctx) {
+      final p = Pal.of(ctx);
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(width: 12, height: 12, decoration: BoxDecoration(color: b.kind.color, shape: BoxShape.circle)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(b.title, style: TextStyle(color: p.text, fontSize: 19, fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text('Routine · ${fmtDate(day)} · ${fmtMin(b.startMin)} – ${fmtClock(b.endMin)}',
+                style: TextStyle(color: p.muted, fontSize: 14)),
+            if (b.note.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(b.note, style: TextStyle(color: p.text, fontSize: 14.5, height: 1.4)),
+              ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                TextButton.icon(
+                  icon: const Icon(Icons.add_task, size: 18),
+                  label: const Text('Add task here'),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    showTaskEditor(context, date: day, startMin: b.startMin);
+                  },
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const RoutinePage()));
+                  },
+                  child: const Text('Edit routine'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _GridPainter extends CustomPainter {
@@ -641,7 +755,7 @@ class _MonthPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Pal.of(context);
-    final now = DateTime.now();
+    final now = clockNow();
     final first = weekStart(DateTime(month.year, month.month, 1));
     return Column(
       children: [

@@ -9,6 +9,7 @@ import 'ui/more_page.dart';
 import 'ui/progress_page.dart';
 import 'ui/today_page.dart';
 import 'ui/voice_sheet.dart';
+import 'voice.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -50,11 +51,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   int tab = 0;
   final GlobalKey<CalendarPageState> calKey = GlobalKey<CalendarPageState>();
 
+  bool _checkingShared = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => Notifier.requestPermission());
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await Notifier.requestPermission();
+      await _checkShared();
+    });
+  }
+
+  /// Text sent from ChatGPT, Claude or any app via "Add to Dincharya" or Share.
+  Future<void> _checkShared() async {
+    if (_checkingShared) return;
+    _checkingShared = true;
+    final text = await Voice.takeShared();
+    _checkingShared = false;
+    if (text == null || !mounted) return;
+    if (tab != 0 && tab != 1) setState(() => tab = 1);
+    showVoiceSheet(context, initialText: text);
   }
 
   @override
@@ -66,7 +83,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Refresh "today", the now-line and the review banner when the app comes back.
-    if (state == AppLifecycleState.resumed && mounted) setState(() {});
+    if (state == AppLifecycleState.resumed && mounted) {
+      setState(() {});
+      _checkShared();
+    }
   }
 
   @override

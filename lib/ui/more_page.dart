@@ -8,7 +8,9 @@ import 'package:share_plus/share_plus.dart';
 import '../models.dart';
 import '../notifications.dart';
 import '../store.dart';
+import '../voice.dart';
 import 'common.dart';
+import 'log_view.dart' show LogItemsPage;
 
 void _open(BuildContext context, Widget page) {
   Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
@@ -33,8 +35,10 @@ class MorePage extends StatelessWidget {
         appBar: AppBar(titleSpacing: 16, title: const Text('More')),
         body: ListView(
           children: [
-            tile(Icons.grid_on, 'Timetable', '${app.slots.length} class slots a week',
-                const TimetablePage()),
+            tile(Icons.grid_on, 'Timetable', _timetableLine(), const TimetablePage()),
+            tile(Icons.view_day_outlined, 'Daily routine', _routineLine(), const RoutinePage()),
+            tile(Icons.checklist_rtl, 'Daily list rows', '${app.visibleLogItems.length} rows: wake, sleep, sadhana…',
+                const LogItemsPage()),
             tile(Icons.school_outlined, 'Courses & abbreviations',
                 app.courses.isEmpty ? 'Add courses like "Digital Design = DD"' : app.courses.map((c) => c.short).join(', '),
                 const CoursesPage()),
@@ -49,6 +53,20 @@ class MorePage extends StatelessWidget {
       ),
     );
   }
+}
+
+String _timetableLine() {
+  final today = dkey(clockNow());
+  final active = app.slots.where((s) => s.until == null || s.until!.compareTo(today) >= 0).length;
+  return '$active class slots a week';
+}
+
+String _routineLine() {
+  if (app.routine.isEmpty) return 'No routine yet';
+  final f = app.settings.routineFrom;
+  final u = app.settings.routineUntil;
+  String d(String k) => k.isEmpty ? '' : '${parseKey(k).day} ${monShort[parseKey(k).month - 1]}';
+  return '${app.routine.length} blocks a week${f.isEmpty && u.isEmpty ? '' : ', ${d(f)} – ${d(u)}'}';
 }
 
 // ---------------- courses ----------------
@@ -89,7 +107,7 @@ class CoursesPage extends StatelessWidget {
                       subtitle: Text(
                           c.abbrs.isEmpty ? 'No abbreviations' : 'Say: ${c.abbrs.join(', ')}',
                           style: TextStyle(color: p.muted, fontSize: 12.5)),
-                      trailing: app.isSurprise(c.id, DateTime.now())
+                      trailing: app.isSurprise(c.id, clockNow())
                           ? const Icon(Icons.bolt, color: kPartial)
                           : null,
                       onTap: () => _editCourse(context, c),
@@ -105,7 +123,7 @@ Future<void> _editCourse(BuildContext context, Course? existing) {
   final name = TextEditingController(text: existing?.name ?? '');
   final abbr = TextEditingController(text: existing?.abbrs.join(', ') ?? '');
   var color = existing?.colorIdx ?? (app.courses.length % coursePalette.length);
-  var surprise = existing != null && app.isSurprise(existing.id, DateTime.now());
+  var surprise = existing != null && app.isSurprise(existing.id, clockNow());
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -191,7 +209,7 @@ Future<void> _editCourse(BuildContext context, Course? existing) {
                           colorIdx: color,
                         );
                         app.saveCourse(c);
-                        if (existing != null) app.setSurprise(c.id, DateTime.now(), surprise);
+                        if (existing != null) app.setSurprise(c.id, clockNow(), surprise);
                         Navigator.pop(ctx);
                       },
                       child: const Text('Save'),
@@ -250,20 +268,92 @@ class TimetablePage extends StatelessWidget {
                       style: TextStyle(color: p.muted, fontSize: 14.5, height: 1.4)),
                 ),
               )
-            : ListView(
-                padding: const EdgeInsets.only(bottom: 90),
-                children: [
-                  for (var wd = 1; wd <= 7; wd++)
-                    if (app.slots.any((s) => s.weekday == wd)) ...[
-                      SectionTitle(wdLong[wd - 1]),
-                      for (final s in (app.slots.where((s) => s.weekday == wd).toList()
-                        ..sort((a, b) => a.startMin.compareTo(b.startMin))))
-                        _slotTile(context, s, p),
-                    ],
-                ],
-              ),
+            : _body(context, p),
       ),
     );
+  }
+
+  Widget _body(BuildContext context, Pal p) {
+    final today = dkey(clockNow());
+    final active = app.slots.where((s) => s.until == null || s.until!.compareTo(today) >= 0).toList();
+    final ended = app.slots.where((s) => s.until != null && s.until!.compareTo(today) < 0).toList();
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 90),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Text('After registration, tap a lab or tutorial to change its section time.',
+              style: TextStyle(color: p.muted, fontSize: 13)),
+        ),
+        const SectionTitle('No-class weeks'),
+        for (final b in app.settings.classBreaks)
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.event_busy_outlined),
+            title: Text(b.label.isEmpty ? 'Break' : b.label),
+            subtitle: Text('${fmtDate(parseKey(b.from))} – ${fmtDate(parseKey(b.until))}',
+                style: TextStyle(color: p.muted, fontSize: 12.5)),
+            trailing: IconButton(
+              tooltip: 'Remove',
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: () {
+                app.settings.classBreaks.remove(b);
+                app.touch();
+              },
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Add a no-class week'),
+              onPressed: () => _addBreak(context),
+            ),
+          ),
+        ),
+        for (var wd = 1; wd <= 7; wd++)
+          if (active.any((s) => s.weekday == wd)) ...[
+            SectionTitle(wdLong[wd - 1]),
+            for (final s in (active.where((s) => s.weekday == wd).toList()
+              ..sort((a, b) => a.startMin.compareTo(b.startMin))))
+              _slotTile(context, s, p),
+          ],
+        if (ended.isNotEmpty)
+          ExpansionTile(
+            title: Text('Ended (${ended.length})', style: TextStyle(color: p.muted, fontSize: 14)),
+            children: [
+              for (final s in (ended..sort((a, b) => a.weekday != b.weekday ? a.weekday.compareTo(b.weekday) : a.startMin.compareTo(b.startMin))))
+                _slotTile(context, s, p),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Future<void> _addBreak(BuildContext context) async {
+    final from = await pickDate(context, clockNow());
+    if (from == null || !context.mounted) return;
+    final until = await pickDate(context, from);
+    if (until == null || !context.mounted) return;
+    final c = TextEditingController(text: 'No classes');
+    final label = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Name'),
+        content: TextField(controller: c, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Add')),
+        ],
+      ),
+    );
+    if (label == null) return;
+    final a = dkey(from);
+    final b = dkey(until);
+    app.settings.classBreaks.add(DateSpan(from: a.compareTo(b) <= 0 ? a : b, until: a.compareTo(b) <= 0 ? b : a, label: label.trim()));
+    app.touch();
   }
 
   Widget _slotTile(BuildContext context, ClassSlot s, Pal p) {
@@ -274,16 +364,38 @@ class TimetablePage extends StatelessWidget {
       title: Text('${c?.name ?? 'Deleted course'} · ${s.kind}',
           style: TextStyle(color: p.text, fontSize: 14.5)),
       subtitle: Text(
-          '${fmtMin(s.startMin)} – ${fmtMin(s.endMin)}${s.room.isEmpty ? '' : ' · ${s.room}'}',
+          '${wdShort[s.weekday - 1]} ${fmtMin(s.startMin)} – ${fmtMin(s.endMin)}${s.room.isEmpty ? '' : ' · ${s.room}'}'
+          '${_rangeText(s)}',
           style: TextStyle(color: p.muted, fontSize: 12.5)),
       onTap: () => _editSlot(context, s),
     );
   }
 }
 
+String _rangeText(ClassSlot s) {
+  String d(String k) => '${parseKey(k).day} ${monShort[parseKey(k).month - 1]}';
+  if (s.from == null && s.until == null) return '';
+  if (s.from != null && s.until != null) return ' · ${d(s.from!)} – ${d(s.until!)}';
+  if (s.from != null) return ' · from ${d(s.from!)}';
+  return ' · until ${d(s.until!)}';
+}
+
 Future<void> _editSlot(BuildContext context, ClassSlot? existing) {
   var courseId = existing?.courseId ?? app.courses.first.id;
-  final days = <int>{existing?.weekday ?? DateTime.now().weekday};
+  // New classes default to the dates of the semester you're in (or about to start).
+  String? from = existing?.from;
+  String? until = existing?.until;
+  if (existing == null) {
+    final today = dkey(clockNow());
+    for (final s in app.slots) {
+      if (s.until != null && s.until!.compareTo(today) >= 0) {
+        from = s.from;
+        until = s.until;
+        break;
+      }
+    }
+  }
+  final days = <int>{existing?.weekday ?? clockNow().weekday};
   var start = existing?.startMin ?? 9 * 60;
   var end = existing?.endMin ?? 9 * 60 + 50;
   var kind = existing?.kind ?? 'Lecture';
@@ -390,7 +502,42 @@ Future<void> _editSlot(BuildContext context, ClassSlot? existing) {
                   controller: room,
                   decoration: const InputDecoration(labelText: 'Room (optional)'),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final d = await pickDate(ctx, from == null ? clockNow() : parseKey(from!));
+                          if (d != null) setS(() => from = dkey(d));
+                        },
+                        child: Text(from == null ? 'From: always' : 'From ${fmtDate(parseKey(from!))}'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final d = await pickDate(ctx, until == null ? clockNow() : parseKey(until!));
+                          if (d != null) setS(() => until = dkey(d));
+                        },
+                        child: Text(until == null ? 'Until: no end' : 'Until ${fmtDate(parseKey(until!))}'),
+                      ),
+                    ),
+                  ],
+                ),
+                if (from != null || until != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: () => setS(() {
+                        from = null;
+                        until = null;
+                      }),
+                      child: const Text('Every week, no dates'),
+                    ),
+                  ),
+                const SizedBox(height: 10),
                 Row(
                   children: [
                     if (existing != null)
@@ -419,6 +566,8 @@ Future<void> _editSlot(BuildContext context, ClassSlot? existing) {
                             endMin: end,
                             kind: kind,
                             room: room.text.trim(),
+                            from: from,
+                            until: until,
                           ));
                           first = false;
                         }
@@ -565,7 +714,7 @@ class ManifestPage extends StatelessWidget {
               app.saveManifest(Manifestation(
                 id: m?.id ?? newId(),
                 text: t,
-                created: m?.created ?? dkey(DateTime.now()),
+                created: m?.created ?? dkey(clockNow()),
                 pinned: m?.pinned ?? false,
               ));
               Navigator.pop(ctx);
@@ -685,7 +834,7 @@ class SettingsPage extends StatelessWidget {
   Future<void> _export(BuildContext context) async {
     try {
       final dir = await getTemporaryDirectory();
-      final f = File('${dir.path}/dincharya-backup-${dkey(DateTime.now())}.json');
+      final f = File('${dir.path}/dincharya-backup-${dkey(clockNow())}.json');
       await f.writeAsString(app.exportJson());
       await SharePlus.instance.share(ShareParams(files: [XFile(f.path)], text: 'Dincharya backup'));
     } catch (e) {
@@ -821,6 +970,36 @@ class SettingsPage extends StatelessWidget {
                   },
                 ),
               SwitchListTile(
+                title: const Text('Routine reminders'),
+                subtitle: sub('Morning sadhana, DSA, close the books, night sadhana, wind down'),
+                value: s.routineReminders,
+                onChanged: (v) {
+                  s.routineReminders = v;
+                  app.touch();
+                },
+              ),
+              ListTile(
+                title: const Text('"DSA not done yet" reminder'),
+                subtitle: sub('Only on days DSA isn\'t logged'),
+                trailing: Text(s.dsaNudgeMin == null ? 'Off' : fmtMin(s.dsaNudgeMin!), style: TextStyle(color: p.accent)),
+                onTap: () async {
+                  final m = await pickMinutes(context, s.dsaNudgeMin ?? 18 * 60);
+                  s.dsaNudgeMin = m;
+                  app.touch();
+                },
+              ),
+              ListTile(
+                title: const Text('Journal reminder'),
+                subtitle: sub('Five lines after lunch, only if not written yet. Cancel the picker to turn it off.'),
+                trailing: Text(s.journalReminderMin == null ? 'Off' : fmtMin(s.journalReminderMin!),
+                    style: TextStyle(color: p.accent)),
+                onTap: () async {
+                  final m = await pickMinutes(context, s.journalReminderMin ?? 13 * 60 + 25);
+                  s.journalReminderMin = m;
+                  app.touch();
+                },
+              ),
+              SwitchListTile(
                 title: const Text('Class reminders'),
                 subtitle: sub('10 minutes before each class in the timetable'),
                 value: s.classReminders,
@@ -830,6 +1009,23 @@ class SettingsPage extends StatelessWidget {
                 },
               ),
               const SectionTitle('Speech'),
+              for (final e in speechModes.entries)
+                RadioListTile<String>(
+                  value: e.key,
+                  groupValue: s.speechMode,
+                  onChanged: (v) {
+                    s.speechMode = v ?? 'google';
+                    app.touch();
+                  },
+                  title: Text(e.value + (e.key == 'google' ? ' (recommended)' : '')),
+                  subtitle: Text(speechModeHelp[e.key]!, style: TextStyle(color: p.muted, fontSize: 12.5)),
+                ),
+              ListTile(
+                leading: const Icon(Icons.share_outlined),
+                title: const Text('Use ChatGPT or Claude to dictate'),
+                subtitle: sub('Speak in their text box, select the words, then tap "Add to Dincharya" '
+                    '(or Share → Dincharya). The text lands in the mic sheet.'),
+              ),
               ListTile(
                 title: const Text('Speech language'),
                 subtitle: sub('English (India) also handles Hinglish written in English letters'),
@@ -869,4 +1065,261 @@ class SettingsPage extends StatelessWidget {
       },
     );
   }
+}
+
+// ---------------- daily routine ----------------
+
+class RoutinePage extends StatefulWidget {
+  const RoutinePage({super.key});
+
+  @override
+  State<RoutinePage> createState() => _RoutinePageState();
+}
+
+class _RoutinePageState extends State<RoutinePage> {
+  int wd = clockNow().weekday;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Pal.of(context);
+    return ListenableBuilder(
+      listenable: app,
+      builder: (context, _) {
+        final s = app.settings;
+        final blocks = app.routineForWeekday(wd);
+        String d(String k) => k.isEmpty ? 'open' : fmtDate(parseKey(k));
+        return Scaffold(
+          appBar: AppBar(title: const Text('Daily routine')),
+          floatingActionButton: FloatingActionButton.extended(
+            onPressed: () => _editBlock(context, null, wd),
+            icon: const Icon(Icons.add),
+            label: const Text('Block'),
+          ),
+          body: ListView(
+            padding: const EdgeInsets.only(bottom: 90),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Text(
+                    'From your "Routine for 3-2" page: lights out 11 pm, up at 6 on class days, bath then sadhana, '
+                    'DSA at nine. Classes come from the timetable.',
+                    style: TextStyle(color: p.muted, fontSize: 13, height: 1.4)),
+              ),
+              SwitchListTile(
+                title: const Text('Show in calendar'),
+                value: s.showRoutine,
+                onChanged: (v) {
+                  s.showRoutine = v;
+                  app.touch();
+                },
+              ),
+              SwitchListTile(
+                title: const Text('Reminders for marked blocks'),
+                value: s.routineReminders,
+                onChanged: (v) {
+                  s.routineReminders = v;
+                  app.touch();
+                },
+              ),
+              ListTile(
+                title: const Text('Runs'),
+                subtitle: Text('${d(s.routineFrom)} – ${d(s.routineUntil)}', style: TextStyle(color: p.muted)),
+                trailing: const Icon(Icons.date_range),
+                onTap: () async {
+                  final a = await pickDate(context, s.routineFrom.isEmpty ? clockNow() : parseKey(s.routineFrom));
+                  if (a == null || !context.mounted) return;
+                  final b = await pickDate(context, s.routineUntil.isEmpty ? a : parseKey(s.routineUntil));
+                  if (b == null) return;
+                  final x = dkey(a);
+                  final y = dkey(b);
+                  s.routineFrom = x.compareTo(y) <= 0 ? x : y;
+                  s.routineUntil = x.compareTo(y) <= 0 ? y : x;
+                  app.touch();
+                },
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Wrap(
+                  spacing: 6,
+                  children: [
+                    for (var i = 1; i <= 7; i++)
+                      ChoiceChip(
+                        label: Text(wdShort[i - 1]),
+                        selected: wd == i,
+                        onSelected: (_) => setState(() => wd = i),
+                      ),
+                  ],
+                ),
+              ),
+              if (blocks.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text('Nothing on ${wdLong[wd - 1]} yet.', style: TextStyle(color: p.muted)),
+                ),
+              for (final b in blocks)
+                ListTile(
+                  dense: true,
+                  leading: Container(
+                    width: 6,
+                    height: 34,
+                    decoration: BoxDecoration(color: b.kind.color, borderRadius: BorderRadius.circular(3)),
+                  ),
+                  title: Text(b.title, style: TextStyle(color: p.text, fontSize: 14.5)),
+                  subtitle: Text('${fmtMin(b.startMin)} – ${fmtClock(b.endMin)} · ${b.kind.label}',
+                      style: TextStyle(color: p.muted, fontSize: 12.5)),
+                  trailing: b.remind ? Icon(Icons.notifications_active_outlined, size: 18, color: p.muted) : null,
+                  onTap: () => _editBlock(context, b, wd),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+Future<void> _editBlock(BuildContext context, RoutineBlock? existing, int weekday) {
+  final b = existing?.copy() ??
+      RoutineBlock(id: newId(), weekday: weekday, startMin: 18 * 60, endMin: 19 * 60, kind: RKind.study, title: '');
+  final title = TextEditingController(text: b.title);
+  final note = TextEditingController(text: b.note);
+  final days = <int>{weekday};
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setS) {
+        final p = Pal.of(ctx);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(20, 18, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(existing == null ? 'New routine block' : 'Edit routine block',
+                    style: TextStyle(color: p.text, fontSize: 18, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: title,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(labelText: 'What'),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final m = await pickMinutes(ctx, b.startMin % 1440);
+                          if (m != null) {
+                            setS(() {
+                              final len = b.endMin - b.startMin;
+                              b.startMin = m;
+                              b.endMin = (m + (len > 0 ? len : 30)).clamp(0, 1440).toInt();
+                            });
+                          }
+                        },
+                        child: Text('Starts ${fmtMin(b.startMin)}'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final m = await pickMinutes(ctx, b.endMin % 1440);
+                          if (m != null) setS(() => b.endMin = m == 0 ? 1440 : m);
+                        },
+                        child: Text('Ends ${fmtClock(b.endMin)}'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final k in RKind.values)
+                      ChoiceChip(
+                        avatar: CircleAvatar(backgroundColor: k.color, radius: 6),
+                        label: Text(k.label),
+                        selected: b.kind == k,
+                        onSelected: (_) => setS(() => b.kind = k),
+                      ),
+                  ],
+                ),
+                if (existing == null) ...[
+                  const SizedBox(height: 12),
+                  Text('Days', style: TextStyle(color: p.muted, fontSize: 12.5)),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (var i = 1; i <= 7; i++)
+                        FilterChip(
+                          label: Text(wdShort[i - 1]),
+                          selected: days.contains(i),
+                          onSelected: (v) => setS(() => v ? days.add(i) : days.remove(i)),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: note,
+                  minLines: 1,
+                  maxLines: 3,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(labelText: 'Note (optional)'),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: b.remind,
+                  onChanged: (v) => setS(() => b.remind = v),
+                  title: const Text('Remind me when it starts'),
+                ),
+                Row(
+                  children: [
+                    if (existing != null)
+                      TextButton(
+                        onPressed: () {
+                          app.deleteRoutineBlock(existing.id);
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('Delete', style: TextStyle(color: kMissed)),
+                      ),
+                    const Spacer(),
+                    FilledButton(
+                      onPressed: () {
+                        final t = title.text.trim();
+                        if (t.isEmpty || b.endMin <= b.startMin) {
+                          toast(ctx, t.isEmpty ? 'Give it a name' : 'End must be after start');
+                          return;
+                        }
+                        b.title = t;
+                        b.note = note.text.trim();
+                        if (existing != null) {
+                          app.saveRoutineBlock(b);
+                        } else {
+                          for (final d in days) {
+                            final x = b.copy()
+                              ..id = newId()
+                              ..weekday = d;
+                            app.saveRoutineBlock(x);
+                          }
+                        }
+                        Navigator.pop(ctx);
+                      },
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }

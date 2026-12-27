@@ -167,7 +167,7 @@ class _BigStatus extends StatelessWidget {
 // ---------------- add a task on other days ----------------
 
 Future<void> showAddToDays(BuildContext context, Task task) {
-  final today = dateOnly(DateTime.now());
+  final today = dateOnly(clockNow());
   final chosen = <String>{};
   final extra = <DateTime>[];
   return showModalBottomSheet<void>(
@@ -259,7 +259,7 @@ Future<void> showReviewSheet(BuildContext context) {
       listenable: app,
       builder: (ctx, _) {
         final p = Pal.of(ctx);
-        final now = DateTime.now();
+        final now = clockNow();
         final pending = app.pendingReview(now);
         return ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
@@ -389,7 +389,7 @@ class _TaskEditorState extends State<_TaskEditor> {
       t = Task(
         id: newId(),
         title: '',
-        date: dkey(widget.date ?? DateTime.now()),
+        date: dkey(widget.date ?? clockNow()),
         startMin: widget.startMin,
         courseId: widget.courseId,
         cat: widget.courseId != null ? Cat.study : Cat.personal,
@@ -512,7 +512,7 @@ class _TaskEditorState extends State<_TaskEditor> {
               ),
             ],
             const SizedBox(height: 8),
-            row(Icons.event, 'Date', relDate(day, DateTime.now()), () async {
+            row(Icons.event, 'Date', relDate(day, clockNow()), () async {
               final d = await pickDate(context, day);
               if (d != null) setState(() => t.date = dkey(d));
             }),

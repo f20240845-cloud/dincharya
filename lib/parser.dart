@@ -43,6 +43,17 @@ const Map<String, String> _dev = {
   'करनी': 'karni', 'है': 'hai', 'मुझे': 'mujhe', 'जिम': 'gym', 'क्लास': 'class', 'सबमिट': 'submit',
   'में': 'mein', 'का': 'ka', 'की': 'ki', 'के': 'ke', 'जाना': 'jana', 'कॉल': 'call',
   'मीटिंग': 'meeting', 'एग्जाम': 'exam', 'प्रोजेक्ट': 'project', 'तारीख': 'tarikh',
+  // daily list and DSA words
+  'उठा': 'utha', 'उठी': 'uthi', 'जागा': 'jaaga', 'जागी': 'jaagi', 'सोया': 'soya', 'सोई': 'soyi',
+  'नहाया': 'nahaya', 'नहाई': 'nahayi', 'नहा': 'naha', 'स्नान': 'snan', 'साधना': 'sadhana',
+  'ध्यान': 'dhyan', 'सवाल': 'sawal', 'प्रश्न': 'prashn', 'क्वेश्चन': 'question', 'क्वेश्चंस': 'questions',
+  'क्वेश्चन्स': 'questions', 'प्रॉब्लम': 'problem', 'प्रॉब्लम्स': 'problems', 'डीएसए': 'DSA',
+  'लीटकोड': 'leetcode', 'किया': 'kiya', 'किए': 'kiye', 'किये': 'kiye', 'हो': 'ho', 'गया': 'gaya',
+  'गई': 'gayi', 'गयी': 'gayi', 'लिया': 'liya', 'ली': 'li', 'लिए': 'liye', 'आधा': 'aadha',
+  'डेढ़': 'dedh', 'ढाई': 'dhai', 'बजकर': 'bajkar', 'मूड': 'mood', 'हाथ': 'haath', 'मैं': 'main',
+  'मैंने': 'maine', 'पे': 'pe', 'पर': 'par', 'पहले': 'pehle', 'प्रैक्टिस': 'practice', 'पढ़ा': 'padha',
+  'पढ़ी': 'padhi', 'अच्छा': 'achha', 'अच्छी': 'achhi', 'ठीक': 'theek', 'बुरा': 'bura', 'खराब': 'kharab',
+  'बहुत': 'bahut', 'मिनट्स': 'minutes', 'घंटों': 'ghante', 'लगभग': 'lagbhag', 'करीब': 'kareeb',
 };
 
 // The same table with nukta dots removed from the keys, built once.
@@ -89,6 +100,10 @@ String normalizeSpeech(String text, Map<String, String> vocab) {
   });
   // The recogniser writes "5 p.m." - make it "5 pm" so the full stop is not read as a sentence end.
   s = s.replaceAllMapped(_r(r'\b([ap])\.\s?m\b\.?'), (m) => '${m.group(1)}m');
+  // "7 bajkar 30 minute" / "7 baj ke 30" -> "7:30"
+  s = s.replaceAllMapped(
+      _r(r'\b(\d{1,2})\s*(?:bajkar|baj\s*kar|bajke|baj\s*ke)\s*(\d{1,2})(?:\s*(?:minutes?|mins?|mint))?\b'),
+      (m) => '${m.group(1)}:${m.group(2)!.padLeft(2, '0')}');
   return s;
 }
 
@@ -129,6 +144,22 @@ const _riskyAbbr = {
   'no', 'of', 'on', 'so', 'to', 'up', 'us', 'we', 'pe', 'se', 'ka', 'ki', 'ko', 'hai', 'the', 'and',
 };
 
+// How the letters of an abbreviation are written in Devanagari ("DBMS" -> डी बी एम एस).
+const _devLetters = {
+  'a': 'ए', 'b': 'बी', 'c': 'सी', 'd': 'डी', 'e': 'ई', 'f': 'एफ', 'g': 'जी', 'h': 'एच', 'i': 'आई',
+  'j': 'जे', 'k': 'के', 'l': 'एल', 'm': 'एम', 'n': 'एन', 'o': 'ओ', 'p': 'पी', 'q': 'क्यू', 'r': 'आर',
+  's': 'एस', 't': 'टी', 'u': 'यू', 'v': 'वी', 'w': 'डब्ल्यू', 'x': 'एक्स', 'y': 'वाई', 'z': 'जेड',
+};
+
+/// Regex for an all-letters abbreviation spelt out in Devanagari, with or without spaces.
+String? devanagariPattern(String abbr) {
+  final a = abbr.trim().toLowerCase();
+  if (!RegExp(r'^[a-z]{2,5}$').hasMatch(a)) return null;
+  return a.split('').map((ch) => RegExp.escape(_devLetters[ch]!)).join(r'\s*');
+}
+
+const _devWord = '\u0900-\u097F';
+
 class _Hit {
   final Course course;
   final int start;
@@ -146,6 +177,12 @@ _Hit? _findCourse(String s, List<Course> courses) {
   }
 
   for (final c in courses) {
+    for (final raw in c.abbrs) {
+      final dp = devanagariPattern(raw);
+      if (dp != null && !_riskyAbbr.contains(raw.trim().toLowerCase())) {
+        consider(c, RegExp('(?<![$_devWord])$dp(?![$_devWord])').firstMatch(s));
+      }
+    }
     final name = c.name.trim();
     if (name.length >= 3) {
       final words = name.split(RegExp(r'\s+')).map(RegExp.escape).join(r'\s+');
@@ -167,6 +204,9 @@ _Hit? _findCourse(String s, List<Course> courses) {
       } else if (lettersOnly) {
         final spaced = a.split('').map(RegExp.escape).join(r'[\s.]*');
         consider(c, _r('(?<![A-Za-z0-9])$spaced(?![A-Za-z0-9])').firstMatch(s));
+      } else if (RegExp('[$_devWord]').hasMatch(a)) {
+        final words = a.split(RegExp(r'\s+')).map(RegExp.escape).join(r'\s*');
+        consider(c, RegExp('(?<![$_devWord])$words(?![$_devWord])').firstMatch(s));
       } else {
         final words = a.split(RegExp(r'\s+')).map(RegExp.escape).join(r'\s*');
         consider(c, _r('(?<![A-Za-z0-9])$words(?![A-Za-z0-9])').firstMatch(s));
@@ -490,6 +530,21 @@ Draft? _parseSegment(String seg, DateTime now, List<Course> courses) {
         mask(mm.start, mm.end);
       }
     }
+    for (final mm in _r(r'\b(\d{1,2})\s*(?:bajkar|baj\s*kar|bajke|baj\s*ke)\s*(\d{1,2})(?:\s*(?:minutes?|mins?|mint))?\b')
+        .allMatches(s)
+        .toList()) {
+      final h = int.parse(mm.group(1)!);
+      final mi = int.parse(mm.group(2)!);
+      if (h <= 23 && mi <= 59) {
+        found.add([mm.start, resolve(h, mi, null)]);
+        mask(mm.start, mm.end);
+      }
+    }
+    for (final mm in _r(r'\b(dedh|derh|dhai|dhaai|adhai)\s*(?:baje|bje)\b').allMatches(s).toList()) {
+      final w = mm.group(1)!.toLowerCase();
+      found.add([mm.start, resolve(w.startsWith('de') ? 1 : 2, 30, null)]);
+      mask(mm.start, mm.end);
+    }
     for (final mm in _r(r'\b(?:at|by|around)\s+(\d{1,2})\b(?!\s*(?:st|nd|rd|th|%|/|days?|din|hours?|chapters?|marks?|pages?))')
         .allMatches(s)
         .toList()) {
@@ -619,6 +674,9 @@ Draft? _parseSegment(String seg, DateTime now, List<Course> courses) {
     hasDate: hasDate,
   );
 }
+
+/// The course a piece of text mentions, if any (used by the daily list parser).
+Course? findCourseIn(String text, List<Course> courses) => _findCourse(' $text ', courses)?.course;
 
 /// Main entry point: free text in, one draft per task out.
 List<Draft> parseTasks(

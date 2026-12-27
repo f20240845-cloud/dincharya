@@ -5,7 +5,9 @@ Run from the repository root after the android/ folder exists. It:
   * turns on core library desugaring (needed by flutter_local_notifications)
   * adds microphone, notification and alarm permissions
   * registers the receivers that deliver scheduled reminders, also after a reboot
-  * lets the app find the phone's speech recognition service
+  * lets the app find the phone's speech recognition service and voice typing popup
+  * adds the "Add to Dincharya" text action and Share target (ShareReceiverActivity)
+  * replaces MainActivity with the one in tool/android (voice popup + shared text channel)
   * sets the app name and copies the launcher icons
 """
 import pathlib
@@ -76,6 +78,30 @@ SPEECH_QUERY = """
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+"""
+SHARE_ACTIVITY = """
+        <activity
+            android:name=".ShareReceiverActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.arnav.dincharya.share"
+            android:label="Add to Dincharya"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
 """
 
 if "RECORD_AUDIO" not in m:
@@ -84,6 +110,10 @@ if "RECORD_AUDIO" not in m:
     m = m.replace("<application", PERMS + "    <application", 1)
 if "ScheduledNotificationReceiver" not in m:
     m = m.replace("</application>", RECEIVERS + "    </application>", 1)
+if "ShareReceiverActivity" not in m:
+    m = m.replace("</application>", SHARE_ACTIVITY + "    </application>", 1)
+# With an empty task affinity, opening the app from the share activity would start a second copy.
+m = m.replace('android:taskAffinity=""', '')
 if "android.speech.RecognitionService" not in m:
     if "<queries>" in m:
         m = m.replace("<queries>", "<queries>" + SPEECH_QUERY, 1)
@@ -92,6 +122,20 @@ if "android.speech.RecognitionService" not in m:
 m = re.sub(r'android:label="[^"]*"', f'android:label="{APP_NAME}"', m, count=1)
 manifest.write_text(m)
 print("patched", manifest)
+
+# ---- Native code ----
+mains = list(app.glob("src/main/kotlin/**/MainActivity.kt")) + list(app.glob("src/main/java/**/MainActivity.kt"))
+if not mains:
+    sys.exit("generated MainActivity not found")
+main = mains[0]
+pkg = re.search(r"^package\s+([\w.]+)", main.read_text(), re.M).group(1)
+src = pathlib.Path("tool/android")
+for name in ["MainActivity.kt", "ShareReceiverActivity.kt"]:
+    text = (src / name).read_text().replace("__PACKAGE__", pkg)
+    (main.parent / name).write_text(text)
+if main.suffix == ".java":
+    main.unlink()
+print("wrote native code for package", pkg)
 
 # ---- Launcher icons ----
 icons = pathlib.Path("tool/icons")
