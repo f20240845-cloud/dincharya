@@ -164,7 +164,7 @@ class _LogViewState extends State<LogView> {
                 ),
               ),
             ),
-            SectionTitle('Today\'s list',
+            SectionTitle(sameDay(day, clockNow()) ? 'Today\'s list' : 'List for ${fmtDate(day)}',
                 trailing: TextButton.icon(
                   icon: const Icon(Icons.tune, size: 16),
                   label: const Text('Edit list'),

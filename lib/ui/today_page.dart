@@ -238,15 +238,32 @@ class _TodayPageState extends State<TodayPage> {
     final p = Pal.of(context);
     final m = now.hour * 60 + now.minute;
     RoutineBlock? cur;
-    RoutineBlock? next;
     for (final b in routine) {
       if (b.startMin <= m && m < b.endMin && b.kind != RKind.walk) cur ??= b;
-      if (b.startMin > m && b.kind != RKind.walk && next == null) next = b;
     }
-    // A class can be "now" too.
+    // Classes count for "now" and "next" too.
     ClassSlot? curClass;
+    int? nextStart;
+    String nextTitle = '';
+    Color nextColor = p.muted;
     for (final s in app.classesOn(now)) {
       if (s.startMin <= m && m < s.endMin) curClass = s;
+      if (s.startMin > m && (nextStart == null || s.startMin < nextStart)) {
+        final c = app.courseById(s.courseId)!;
+        nextStart = s.startMin;
+        nextTitle = '${c.short} ${s.kind}';
+        nextColor = c.color;
+      }
+    }
+    for (final b in routine) {
+      if (b.startMin > m && b.kind != RKind.walk && b.kind != RKind.sleep) {
+        if (nextStart == null || b.startMin < nextStart) {
+          nextStart = b.startMin;
+          nextTitle = b.title;
+          nextColor = b.kind.color;
+        }
+        break;
+      }
     }
     String nowTitle;
     String nowSub;
@@ -280,15 +297,15 @@ class _TodayPageState extends State<TodayPage> {
             Text(nowTitle, style: TextStyle(color: p.text, fontSize: 17, fontWeight: FontWeight.w600)),
             if (nowSub.isNotEmpty)
               Text(nowSub, style: TextStyle(color: p.muted, fontSize: 13, height: 1.35)),
-            if (next != null) ...[
+            if (nextStart != null) ...[
               const SizedBox(height: 10),
               Row(
                 children: [
                   Text('NEXT  ', style: TextStyle(color: p.muted, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.8)),
-                  Container(width: 8, height: 8, decoration: BoxDecoration(color: next.kind.color, shape: BoxShape.circle)),
+                  Container(width: 8, height: 8, decoration: BoxDecoration(color: nextColor, shape: BoxShape.circle)),
                   const SizedBox(width: 6),
                   Expanded(
-                    child: Text('${fmtMin(next.startMin)} · ${next.title}',
+                    child: Text('${fmtMin(nextStart)} · $nextTitle',
                         overflow: TextOverflow.ellipsis, style: TextStyle(color: p.text, fontSize: 14)),
                   ),
                 ],

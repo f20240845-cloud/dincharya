@@ -19,6 +19,17 @@ Voice-first daily planner for Android (Flutter, so an iPhone build is possible l
   Keep in mind next time (highlighted) and How I will improve. Share to WhatsApp, ChatGPT, anywhere.
 - **Progress**: a GitHub-style grid where days get greener as you finish more.
 - **Manifestations**, dark theme by default, local reminders, backup export.
+- **3-2 semester built in** (from the "Routine for 3-2" page): courses with English and Hindi
+  abbreviations, dated timetable with the mid-sem week off, the daily routine as a calendar layer
+  with now/next on Today, exam dates, and the sleep-shift plan before classes.
+- **Daily DSA**: done or not, problems, minutes and topic, streaks, the roadmap week from the
+  "DSA roadmap to SI season" sheet, and a GitHub-style calendar to SI season.
+- **Daily list**: wake, sleep, bath, morning and night sadhana, hand practice, mood. Tap to fill or
+  say "6:15 pe utha, 7 baje sadhana ki 50 minute". Rows are editable.
+- **Reflect**: the routine's five lines (pattern to stop, what worked, if-then plan), a weekly review
+  that counts triggers, and a "ask ChatGPT / Claude about this week" share.
+- **Voice**: Google voice typing popup by default, or the phone's default app, the keyboard mic, or
+  the in-app listener. "Add to Dincharya" in any app's text-selection menu and Share sheet.
 
 All data stays on the phone in one file.
 
@@ -34,7 +45,11 @@ New builds are signed with the same key, so they install over the old one and ke
 | --- | --- |
 | `lib/parser.dart` | Speech text → task drafts (rules for English, Hindi, Hinglish) |
 | `lib/journal_rules.dart` | Journal text → sections |
-| `lib/store.dart` | Data, saving, reminders planning |
+| `lib/store.dart` | Data, saving, reminders planning, one-time 3-2 setup |
+| `lib/log_parser.dart` | Speech text → daily-list values and DSA entries |
+| `lib/seed_data.dart` | 3-2 courses, timetable, routine, exams, DSA roadmap |
+| `tool/android/` | Native code: voice typing popup and "Add to Dincharya" |
+| `screens/screens_test.dart` | Renders the main screens to PNG in CI (pushed to the `ci-screens` branch) |
 | `lib/ui/` | Screens |
 | `tool/patch_android.py` | Permissions and settings applied to the generated Android project |
 | `.github/workflows/build.yml` | The APK build |

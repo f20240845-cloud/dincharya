@@ -96,9 +96,26 @@ class _ReflectViewState extends State<ReflectView> {
   }
 
   Widget _field(String k, String label, {String? hint, int maxLines = 3}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: TextField(
+    final p = Pal.of(context);
+    if (label.length > 28) {
+      // Long questions read better above the box than squeezed into its label.
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: TextStyle(color: p.text, fontSize: 14)),
+            const SizedBox(height: 6),
+            _box(k, null, hint, maxLines),
+          ],
+        ),
+      );
+    }
+    return Padding(padding: const EdgeInsets.only(bottom: 10), child: _box(k, label, hint, maxLines));
+  }
+
+  Widget _box(String k, String? label, String? hint, int maxLines) {
+    return TextField(
         controller: c[k],
         focusNode: f[k],
         minLines: 1,
@@ -114,7 +131,6 @@ class _ReflectViewState extends State<ReflectView> {
             onPressed: () => _mic(k),
           ),
         ),
-      ),
     );
   }
 

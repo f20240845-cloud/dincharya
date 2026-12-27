@@ -114,7 +114,7 @@ class _DsaViewState extends State<DsaView> {
               const SizedBox(width: 10),
               StatCard('$best', 'best streak'),
               const SizedBox(width: 10),
-              StatCard('$total/$planned', 'problems to SI'),
+              StatCard('$total', 'of $planned problems'),
             ],
           ),
         ),
@@ -176,7 +176,7 @@ class _DsaViewState extends State<DsaView> {
         ),
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 10, 16, 0),
-          child: HeatLegend(less: 'Done, 0 problems', more: '5+ problems'),
+          child: HeatLegend(less: 'Fewer', more: '5+ problems'),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
